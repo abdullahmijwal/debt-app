@@ -3,16 +3,17 @@
 <head>
 <meta charset="UTF-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"/>
-<title>مدير الديون</title>
+<title>ديوني</title>
 <link rel="manifest" href="manifest.json"/>
 <meta name="theme-color" content="#6366f1"/>
 <meta name="apple-mobile-web-app-capable" content="yes"/>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
-<meta name="apple-mobile-web-app-title" content="مدير الديون"/>
+<meta name="apple-mobile-web-app-title" content="ديوني"/>
 <meta name="mobile-web-app-capable" content="yes"/>
 <meta name="description" content="تطبيق لإدارة الديون والمعاملات المالية"/>
 <link rel="apple-touch-icon" href="icon-192.png"/>
 <link rel="icon" href="icon-192.png"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;900&display=swap');
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
@@ -27,20 +28,32 @@ button{cursor:pointer;border:none;background:none;font-family:inherit;-webkit-ta
 .bs{transition:all .18s}.bs:active{opacity:.75;transform:scale(.97)}
 .inp{width:100%;background:#0f0f18;border:1px solid rgba(255,255,255,.09);border-radius:11px;padding:12px 14px;color:#e8e8f0;font-size:14px;font-family:'Cairo','Segoe UI',sans-serif}
 .lbl{font-size:12px;color:#6b6b90;margin-bottom:6px;display:block}
-.page{padding:18px 16px 60px}
+.page{padding:18px 16px 80px}
 .fade-in{animation:fadeIn .22s ease}
 @keyframes fadeIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+.section-card{background:#181820;border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:14px;margin-bottom:14px}
+.section-title{font-size:12px;font-weight:700;color:#6b6b90;margin-bottom:12px;display:flex;align-items:center;gap:6px}
 </style>
 </head>
 <body>
 <div class="app"><div class="screen" id="app-root"></div></div>
 <script>
-const STORAGE_KEY="debt_manager_iq_v1";
+const STORAGE_KEY="debt_manager_iq_v2";
 function genId(){return Date.now().toString(36)+Math.random().toString(36).substr(2)}
-function fmtCurrency(v){const n=Number(v);if(isNaN(n))return"٠ ألف د.ع";return n.toLocaleString("ar-IQ")+" ألف د.ع"}
+function fmtCurrency(v){const n=Number(v);if(isNaN(n)||n===0)return"٠ ألف د.ع";return n.toLocaleString("ar-IQ")+" ألف د.ع"}
 function fmtDate(d){if(!d)return"—";return new Date(d).toLocaleDateString("ar-IQ")}
 
-let state={view:"home",persons:[],selectedId:null,activeTab:"all",personForm:{name:"",type:"لي",note:""},txForm:{amount:"",dueDate:"",note:"",status:"pending"},editingPersonId:null,editingTxId:null};
+let state={
+  view:"home",
+  persons:[],
+  selectedId:null,
+  activeTab:"all",
+  // Combined form for new person (name + type + note + first transaction)
+  personForm:{name:"",type:"لي",note:"",amount:"",dueDate:"",txNote:"",status:"pending"},
+  txForm:{amount:"",dueDate:"",note:"",status:"pending"},
+  editingPersonId:null,
+  editingTxId:null,
+};
 
 function load(){try{state.persons=JSON.parse(localStorage.getItem(STORAGE_KEY))||[]}catch{state.persons=[]}}
 function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(state.persons))}
@@ -52,6 +65,136 @@ function isOverdue(t){return t.status==="pending"&&t.dueDate&&new Date(t.dueDate
 function personOverdue(p){return p.transactions.some(t=>isOverdue(t))}
 function totalOwedToMe(){return state.persons.filter(p=>p.type==="لي").reduce((s,p)=>s+personPending(p),0)}
 function totalIOwe(){return state.persons.filter(p=>p.type==="علي").reduce((s,p)=>s+personPending(p),0)}
+
+// ── PDF Export ──
+function exportPDF(p_){
+  const {jsPDF} = window.jspdf;
+  const doc = new jsPDF({orientation:"portrait",unit:"mm",format:"a4"});
+  
+  const pageW = 210;
+  let y = 20;
+
+  // Header bg
+  doc.setFillColor(99,102,241);
+  doc.roundedRect(15, 10, pageW-30, 28, 4, 4, "F");
+  
+  // Title
+  doc.setTextColor(255,255,255);
+  doc.setFontSize(18);
+  doc.setFont("helvetica","bold");
+  doc.text("DIYWANI - Invoice", pageW/2, 22, {align:"center"});
+  doc.setFontSize(11);
+  doc.text("\u062F\u064A\u0648\u0646\u064A - \u0641\u0627\u062A\u0648\u0631\u0629", pageW/2, 32, {align:"center"});
+  y = 48;
+
+  // Person info box
+  doc.setFillColor(24,24,32);
+  doc.roundedRect(15, y, pageW-30, 32, 3, 3, "F");
+  doc.setTextColor(180,180,200);
+  doc.setFontSize(10);
+  doc.text("Name / الاسم:", 20, y+10);
+  doc.setTextColor(232,232,240);
+  doc.setFontSize(13);
+  doc.setFont("helvetica","bold");
+  doc.text(p_.name, 70, y+10);
+  
+  doc.setTextColor(180,180,200);
+  doc.setFontSize(10);
+  doc.setFont("helvetica","normal");
+  doc.text("Type / النوع:", 20, y+20);
+  doc.setTextColor(p_.type==="لي"?[74,222,128]:[248,113,113]);
+  doc.setFontSize(11);
+  doc.text(p_.type==="لي"?"Owed to me":"I owe", 70, y+20);
+
+  doc.setTextColor(180,180,200);
+  doc.setFontSize(10);
+  doc.text("Date / التاريخ:", 20, y+29);
+  doc.setTextColor(232,232,240);
+  doc.text(new Date().toLocaleDateString("en-GB"), 70, y+29);
+  y += 40;
+
+  // Summary boxes
+  const pending = personPending(p_);
+  const paid = personTotal(p_) - pending;
+  
+  [["\u0627\u0644\u0645\u062A\u0628\u0642\u064A / Remaining", fmtCurrency(pending), [244,63,94]],
+   ["\u0627\u0644\u0645\u0633\u062F\u062F / Paid", fmtCurrency(paid), [74,222,128]],
+   ["\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A / Total", fmtCurrency(personTotal(p_)), [129,140,248]]
+  ].forEach(([l,v,c],i)=>{
+    const bx = 15 + i*60;
+    doc.setFillColor(...c);
+    doc.roundedRect(bx, y, 55, 20, 3, 3, "F");
+    doc.setTextColor(255,255,255);
+    doc.setFontSize(7);
+    doc.setFont("helvetica","normal");
+    doc.text(l, bx+28, y+8, {align:"center"});
+    doc.setFontSize(9);
+    doc.setFont("helvetica","bold");
+    doc.text(v, bx+28, y+16, {align:"center"});
+  });
+  y += 28;
+
+  // Note
+  if(p_.note){
+    doc.setTextColor(100,100,140);
+    doc.setFontSize(9);
+    doc.setFont("helvetica","italic");
+    doc.text("Note: "+p_.note, 15, y+6);
+    y += 10;
+  }
+
+  // Transactions table header
+  doc.setFillColor(30,30,50);
+  doc.roundedRect(15, y, pageW-30, 10, 2, 2, "F");
+  doc.setTextColor(129,140,248);
+  doc.setFontSize(9);
+  doc.setFont("helvetica","bold");
+  doc.text("#", 20, y+7);
+  doc.text("Amount / المبلغ", 35, y+7);
+  doc.text("Due / الاستحقاق", 95, y+7);
+  doc.text("Status / الحالة", 145, y+7);
+  y += 14;
+
+  // Transactions rows
+  p_.transactions.forEach((tx,idx)=>{
+    if(y > 270){ doc.addPage(); y=20; }
+    const odd = idx%2===0;
+    if(odd){ doc.setFillColor(20,20,30); doc.roundedRect(15,y-4,pageW-30,12,1,1,"F"); }
+    doc.setTextColor(232,232,240);
+    doc.setFontSize(9);
+    doc.setFont("helvetica","normal");
+    doc.text(String(idx+1), 20, y+4);
+    doc.setTextColor(p_.type==="لي"?[74,222,128]:[248,113,113]);
+    doc.setFont("helvetica","bold");
+    doc.text(fmtCurrency(tx.amount), 35, y+4);
+    doc.setTextColor(180,180,200);
+    doc.setFont("helvetica","normal");
+    doc.text(tx.dueDate?fmtDate(tx.dueDate):"—", 95, y+4);
+    const od=isOverdue(tx);
+    doc.setTextColor(tx.status==="paid"?[74,222,128]:od?[248,113,113]:[251,191,36]);
+    doc.text(tx.status==="paid"?"Paid":od?"Overdue":"Pending", 145, y+4);
+    
+    // Note on next line
+    if(tx.note){
+      y+=8;
+      doc.setTextColor(100,100,130);
+      doc.setFontSize(8);
+      doc.text("  "+tx.note, 25, y+2);
+    }
+    y += 10;
+  });
+
+  // Footer
+  y = Math.max(y+10, 270);
+  doc.setDrawColor(99,102,241);
+  doc.setLineWidth(0.5);
+  doc.line(15, y, pageW-15, y);
+  doc.setTextColor(100,100,140);
+  doc.setFontSize(8);
+  doc.text("Generated by Diywani App", pageW/2, y+6, {align:"center"});
+
+  doc.save(p_.name+"_invoice.pdf");
+}
 
 function render(){const root=document.getElementById("app-root");root.innerHTML="";root.className="screen fade-in";if(state.view==="home")root.appendChild(renderHome());else if(state.view==="detail")root.appendChild(renderDetail());else if(state.view==="addPerson")root.appendChild(renderAddPerson());else if(state.view==="addTx")root.appendChild(renderAddTx())}
 
@@ -65,8 +208,8 @@ function renderHome(){
   const filtered=state.persons.filter(p=>{if(state.activeTab==="lame")return p.type==="لي";if(state.activeTab==="alayya")return p.type==="علي";return true});
   const header=div({background:"linear-gradient(160deg,#13132a,#1a1a2e)",borderBottom:"1px solid rgba(255,255,255,.06)",padding:"20px 16px 0",flexShrink:"0"},[
     div({display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:"18px"},[
-      div({},[el("h1",{style:{fontSize:"20px",fontWeight:"900",color:"#fff"}},["💳 مدير الديون"]),p({fontSize:"12px",color:"#55557a",marginTop:"2px"},state.persons.length+" شخص مسجّل")]),
-      btn({background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",borderRadius:"13px",padding:"9px 16px",fontSize:"13px",fontWeight:"700"},"+شخص جديد",()=>{state.editingPersonId=null;state.personForm={name:"",type:"لي",note:""};state.view="addPerson";render()},"bs"),
+      div({},[el("h1",{style:{fontSize:"20px",fontWeight:"900",color:"#fff"}},["💳 ديوني"]),p({fontSize:"12px",color:"#55557a",marginTop:"2px"},state.persons.length+" شخص مسجّل")]),
+      btn({background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",borderRadius:"13px",padding:"9px 16px",fontSize:"13px",fontWeight:"700"},"+شخص جديد",()=>{state.editingPersonId=null;state.personForm={name:"",type:"لي",note:"",amount:"",dueDate:"",txNote:"",status:"pending"};state.view="addPerson";render()},"bs"),
     ]),
     div({display:"grid",gridTemplateColumns:"1fr 1fr",gap:"10px",marginBottom:"16px"},[
       div({background:"rgba(34,197,94,.1)",border:"1px solid rgba(34,197,94,.2)",borderRadius:"13px",padding:"13px 12px"},[p({fontSize:"11px",color:"#6b9",marginBottom:"3px"},"💰 إجمالي لي"),p({fontSize:"15px",fontWeight:"900",color:"#4ade80"},fmtCurrency(totalOwedToMe()))]),
@@ -87,7 +230,8 @@ function renderDetail(){
     div({display:"flex",alignItems:"center",gap:"10px",marginBottom:"14px"},[
       btn({color:"#6366f1",fontSize:"24px",lineHeight:"1"},"›",()=>{state.view="home";render()}),
       div({flex:"1"},[el("h2",{style:{fontSize:"18px",fontWeight:"900"}},[p_.name]),p({fontSize:"12px",color:"#55557a"},p_.type==="لي"?"💰 مبلغ لك":"⚠️ مبلغ عليك")]),
-      btn({color:"#818cf8",fontSize:"12px",fontWeight:"700",background:"rgba(99,102,241,.1)",borderRadius:"9px",padding:"6px 11px"},"تعديل",()=>{state.editingPersonId=p_.id;state.personForm={name:p_.name,type:p_.type,note:p_.note||""};state.view="addPerson";render()}),
+      btn({color:"#22c55e",fontSize:"12px",fontWeight:"700",background:"rgba(34,197,94,.1)",borderRadius:"9px",padding:"6px 11px"},"📄 PDF",()=>exportPDF(p_)),
+      btn({color:"#818cf8",fontSize:"12px",fontWeight:"700",background:"rgba(99,102,241,.1)",borderRadius:"9px",padding:"6px 11px"},"تعديل",()=>{state.editingPersonId=p_.id;state.personForm={name:p_.name,type:p_.type,note:p_.note||"",amount:"",dueDate:"",txNote:"",status:"pending"};state.view="addPerson";render()}),
       btn({color:"#f87171",fontSize:"12px",fontWeight:"700",background:"rgba(244,63,94,.08)",borderRadius:"9px",padding:"6px 11px"},"حذف",()=>{if(confirm("حذف "+p_.name+"؟")){state.persons=state.persons.filter(x=>x.id!==p_.id);save();state.view="home";render()}}),
     ]),
     div({display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:"7px"},[...[["المتبقي",fmtCurrency(pendingAmt),p_.type==="لي"?"#4ade80":"#f87171"],["المسدّد",fmtCurrency(paidAmt),"#818cf8"],["الإجمالي",fmtCurrency(totalAmt),"#e8e8f0"]].map(([l,v,c])=>div({background:"rgba(255,255,255,.04)",borderRadius:"10px",padding:"9px 7px",textAlign:"center"},[p({fontSize:"10px",color:"#55557a",marginBottom:"2px"},l),p({fontSize:"12px",fontWeight:"900",color:c},v)]))]),
@@ -103,18 +247,84 @@ function renderDetail(){
   const wrap=div({display:"flex",flexDirection:"column",height:"100%"});wrap.appendChild(header);wrap.appendChild(body);return wrap;
 }
 
+// ── ADD/EDIT PERSON (with first transaction) ──
 function renderAddPerson(){
   const editing=getEditingPerson();
   const wrap=div({className:"page fade-in"});
-  wrap.appendChild(div({display:"flex",alignItems:"center",gap:"12px",marginBottom:"22px"},[btn({color:"#6366f1",fontSize:"24px"},"›",()=>{state.view=editing?"detail":"home";render()}),el("h2",{style:{fontSize:"18px",fontWeight:"900"}},[editing?"تعديل بيانات الشخص":"إضافة شخص جديد"])]));
-  const typeRow=div({background:"#0f0f18",borderRadius:"12px",padding:"4px",display:"flex",gap:"4px",marginBottom:"16px"});
-  ["لي","علي"].forEach(t=>{const b=btn({flex:"1",padding:"11px",borderRadius:"9px",fontWeight:"800",fontSize:"13px",background:state.personForm.type===t?(t==="لي"?"rgba(34,197,94,.2)":"rgba(244,63,94,.2)"):"transparent",color:state.personForm.type===t?(t==="لي"?"#4ade80":"#f87171"):"#555"},t==="لي"?"💰 لي":"⚠️ علي",()=>{state.personForm.type=t;render()});typeRow.appendChild(b)});
-  wrap.appendChild(typeRow);
-  wrap.appendChild(el("label",{className:"lbl"},["الاسم"]));
-  const ni=el("input",{className:"inp",placeholder:"اسم الشخص",value:state.personForm.name,style:"margin-bottom:16px"});ni.addEventListener("input",e=>state.personForm.name=e.target.value);wrap.appendChild(ni);
-  wrap.appendChild(el("label",{className:"lbl"},["ملاحظة (اختياري)"]));
-  const ta=el("textarea",{className:"inp",placeholder:"مثال: صديق، زميل...",rows:"3",style:"resize:none;margin-bottom:16px"});ta.value=state.personForm.note;ta.addEventListener("input",e=>state.personForm.note=e.target.value);wrap.appendChild(ta);
-  wrap.appendChild(btn({background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",borderRadius:"14px",padding:"14px",fontSize:"15px",fontWeight:"800",width:"100%"},editing?"حفظ التعديلات":"إضافة الشخص",()=>{if(!state.personForm.name.trim())return;if(editing){state.persons=state.persons.map(p=>p.id!==editing.id?p:{...p,name:state.personForm.name,type:state.personForm.type,note:state.personForm.note})}else{state.persons=[{id:genId(),name:state.personForm.name,type:state.personForm.type,note:state.personForm.note,createdAt:new Date().toISOString(),transactions:[]},...state.persons]};save();state.editingPersonId=null;state.view=editing?"detail":"home";render()},"bs"));
+  wrap.appendChild(div({display:"flex",alignItems:"center",gap:"12px",marginBottom:"20px"},[
+    btn({color:"#6366f1",fontSize:"24px"},"›",()=>{state.view=editing?"detail":"home";render()}),
+    el("h2",{style:{fontSize:"18px",fontWeight:"900"}},[editing?"تعديل بيانات الشخص":"إضافة شخص جديد"]),
+  ]));
+
+  // ── Section 1: Person info ──
+  const sec1=div({className:"section-card"});
+  sec1.appendChild(div({className:"section-title"},["👤 بيانات الشخص"]));
+
+  // Type toggle
+  const typeRow=div({background:"#0f0f18",borderRadius:"12px",padding:"4px",display:"flex",gap:"4px",marginBottom:"14px"});
+  ["لي","علي"].forEach(t=>{
+    const b=btn({flex:"1",padding:"10px",borderRadius:"9px",fontWeight:"800",fontSize:"13px",background:state.personForm.type===t?(t==="لي"?"rgba(34,197,94,.2)":"rgba(244,63,94,.2)"):"transparent",color:state.personForm.type===t?(t==="لي"?"#4ade80":"#f87171"):"#555"},
+      t==="لي"?"💰 لي":"⚠️ علي",()=>{state.personForm.type=t;render()});
+    typeRow.appendChild(b);
+  });
+  sec1.appendChild(typeRow);
+
+  sec1.appendChild(el("label",{className:"lbl"},["الاسم"]));
+  const ni=el("input",{className:"inp",placeholder:"اسم الشخص",value:state.personForm.name,style:"margin-bottom:12px"});
+  ni.addEventListener("input",e=>state.personForm.name=e.target.value);
+  sec1.appendChild(ni);
+
+  sec1.appendChild(el("label",{className:"lbl"},["ملاحظة عن الشخص (اختياري)"]));
+  const noteP=el("input",{className:"inp",placeholder:"مثال: صديق، زميل، قريب...",value:state.personForm.note});
+  noteP.addEventListener("input",e=>state.personForm.note=e.target.value);
+  sec1.appendChild(noteP);
+  wrap.appendChild(sec1);
+
+  // ── Section 2: First transaction (only for new person) ──
+  if(!editing){
+    const sec2=div({className:"section-card"});
+    sec2.appendChild(div({className:"section-title"},["💵 المبلغ الأول (اختياري)"]));
+
+    sec2.appendChild(el("label",{className:"lbl"},["المبلغ (ألف دينار عراقي)"]));
+    const ai=el("input",{className:"inp",type:"number",placeholder:"0",value:state.personForm.amount,style:`font-size:20px;font-weight:900;color:${state.personForm.type==="لي"?"#4ade80":"#f87171"};margin-bottom:12px`});
+    ai.addEventListener("input",e=>state.personForm.amount=e.target.value);
+    sec2.appendChild(ai);
+
+    sec2.appendChild(el("label",{className:"lbl"},["تاريخ الاستحقاق (اختياري)"]));
+    const di=el("input",{className:"inp",type:"date",value:state.personForm.dueDate,style:"margin-bottom:12px"});
+    di.addEventListener("change",e=>state.personForm.dueDate=e.target.value);
+    sec2.appendChild(di);
+
+    sec2.appendChild(el("label",{className:"lbl"},["الحالة"]));
+    const sr=div({background:"#0f0f18",borderRadius:"12px",padding:"4px",display:"flex",gap:"4px",marginBottom:"12px"});
+    [["pending","⏳ معلّق"],["paid","✅ مسدد"]].forEach(([k,l])=>{
+      const b=btn({flex:"1",padding:"9px",borderRadius:"9px",fontWeight:"700",fontSize:"13px",background:state.personForm.status===k?(k==="paid"?"rgba(34,197,94,.18)":"rgba(251,191,36,.12)"):"transparent",color:state.personForm.status===k?(k==="paid"?"#4ade80":"#fbbf24"):"#555"},l,()=>{state.personForm.status=k;render()});
+      sr.appendChild(b);
+    });
+    sec2.appendChild(sr);
+
+    sec2.appendChild(el("label",{className:"lbl"},["تفاصيل المبلغ (اختياري)"]));
+    const ta=el("textarea",{className:"inp",placeholder:"مثال: قرض، إيجار، فاتورة...",rows:"3",style:"resize:none"});
+    ta.value=state.personForm.txNote;
+    ta.addEventListener("input",e=>state.personForm.txNote=e.target.value);
+    sec2.appendChild(ta);
+    wrap.appendChild(sec2);
+  }
+
+  wrap.appendChild(btn({background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",borderRadius:"14px",padding:"14px",fontSize:"15px",fontWeight:"800",width:"100%",marginTop:"8px"},
+    editing?"حفظ التعديلات":"إضافة الشخص",()=>{
+      if(!state.personForm.name.trim()) return;
+      if(editing){
+        state.persons=state.persons.map(p=>p.id!==editing.id?p:{...p,name:state.personForm.name,type:state.personForm.type,note:state.personForm.note});
+      } else {
+        const txs=[];
+        if(state.personForm.amount&&parseFloat(state.personForm.amount)>0){
+          txs.push({id:genId(),amount:parseFloat(state.personForm.amount),dueDate:state.personForm.dueDate,note:state.personForm.txNote,status:state.personForm.status,createdAt:new Date().toISOString()});
+        }
+        state.persons=[{id:genId(),name:state.personForm.name,type:state.personForm.type,note:state.personForm.note,createdAt:new Date().toISOString(),transactions:txs},...state.persons];
+      }
+      save();state.editingPersonId=null;state.view=editing?"detail":"home";render();
+    },"bs"));
   return wrap;
 }
 
@@ -122,18 +332,29 @@ function renderAddTx(){
   const p_=getSelected();if(!p_){state.view="home";render();return div({})}
   const editingTx=p_.transactions.find(t=>t.id===state.editingTxId);
   const wrap=div({className:"page fade-in"});
-  wrap.appendChild(div({display:"flex",alignItems:"center",gap:"12px",marginBottom:"22px"},[btn({color:"#6366f1",fontSize:"24px"},"›",()=>{state.editingTxId=null;state.view="detail";render()}),div({},[el("h2",{style:{fontSize:"18px",fontWeight:"900"}},[editingTx?"تعديل المعاملة":"إضافة مبلغ جديد"]),p({fontSize:"12px",color:"#55557a"},"للشخص: "+p_.name)])]));
-  wrap.appendChild(el("label",{className:"lbl"},["المبلغ (ألف دينار عراقي)"]));
-  const ai=el("input",{className:"inp",type:"number",placeholder:"0",style:`font-size:22px;font-weight:900;color:${p_.type==="لي"?"#4ade80":"#f87171"};margin-bottom:16px`});ai.value=state.txForm.amount;ai.addEventListener("input",e=>state.txForm.amount=e.target.value);wrap.appendChild(ai);
-  wrap.appendChild(el("label",{className:"lbl"},["تاريخ الاستحقاق (اختياري)"]));
-  const di=el("input",{className:"inp",type:"date",style:"margin-bottom:16px"});di.value=state.txForm.dueDate;di.addEventListener("change",e=>state.txForm.dueDate=e.target.value);wrap.appendChild(di);
-  wrap.appendChild(el("label",{className:"lbl"},["الحالة"]));
-  const sr=div({background:"#0f0f18",borderRadius:"12px",padding:"4px",display:"flex",gap:"4px",marginBottom:"16px"});
-  [["pending","⏳ معلّق"],["paid","✅ مسدد"]].forEach(([k,l])=>{const b=btn({flex:"1",padding:"10px",borderRadius:"9px",fontWeight:"700",fontSize:"13px",background:state.txForm.status===k?(k==="paid"?"rgba(34,197,94,.18)":"rgba(251,191,36,.12)"):"transparent",color:state.txForm.status===k?(k==="paid"?"#4ade80":"#fbbf24"):"#555"},l,()=>{state.txForm.status=k;render()});sr.appendChild(b)});
-  wrap.appendChild(sr);
-  wrap.appendChild(el("label",{className:"lbl"},["تفاصيل / ملاحظات"]));
-  const ta=el("textarea",{className:"inp",placeholder:"مثال: دفعة إيجار، قرض...",rows:"4",style:"resize:none;margin-bottom:16px"});ta.value=state.txForm.note;ta.addEventListener("input",e=>state.txForm.note=e.target.value);wrap.appendChild(ta);
-  wrap.appendChild(btn({background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",borderRadius:"14px",padding:"14px",fontSize:"15px",fontWeight:"800",width:"100%"},editingTx?"حفظ التعديلات":"إضافة المبلغ",()=>{if(!state.txForm.amount)return;const tx={id:editingTx?editingTx.id:genId(),amount:parseFloat(state.txForm.amount),dueDate:state.txForm.dueDate,note:state.txForm.note,status:state.txForm.status,createdAt:editingTx?editingTx.createdAt:new Date().toISOString()};state.persons=state.persons.map(x=>{if(x.id!==p_.id)return x;const txs=editingTx?x.transactions.map(t=>t.id===editingTx.id?tx:t):[tx,...x.transactions];return{...x,transactions:txs}});save();state.editingTxId=null;state.view="detail";render()},"bs"));
+  wrap.appendChild(div({display:"flex",alignItems:"center",gap:"12px",marginBottom:"22px"},[
+    btn({color:"#6366f1",fontSize:"24px"},"›",()=>{state.editingTxId=null;state.view="detail";render()}),
+    div({},[el("h2",{style:{fontSize:"18px",fontWeight:"900"}},[editingTx?"تعديل المعاملة":"إضافة مبلغ جديد"]),p({fontSize:"12px",color:"#55557a"},"للشخص: "+p_.name)]),
+  ]));
+  const sec=div({className:"section-card"});
+  sec.appendChild(el("label",{className:"lbl"},["المبلغ (ألف دينار عراقي)"]));
+  const ai=el("input",{className:"inp",type:"number",placeholder:"0",style:`font-size:22px;font-weight:900;color:${p_.type==="لي"?"#4ade80":"#f87171"};margin-bottom:14px`});
+  ai.value=state.txForm.amount;ai.addEventListener("input",e=>state.txForm.amount=e.target.value);sec.appendChild(ai);
+  sec.appendChild(el("label",{className:"lbl"},["تاريخ الاستحقاق (اختياري)"]));
+  const di=el("input",{className:"inp",type:"date",style:"margin-bottom:14px"});di.value=state.txForm.dueDate;di.addEventListener("change",e=>state.txForm.dueDate=e.target.value);sec.appendChild(di);
+  sec.appendChild(el("label",{className:"lbl"},["الحالة"]));
+  const sr=div({background:"#0f0f18",borderRadius:"12px",padding:"4px",display:"flex",gap:"4px",marginBottom:"14px"});
+  [["pending","⏳ معلّق"],["paid","✅ مسدد"]].forEach(([k,l])=>{const b=btn({flex:"1",padding:"10px",borderRadius:"9px",fontWeight:"700",fontSize:"13px",background:state.txForm.status===k?(k==="paid"?"rgba(34,197,94,.18)":"rgba(251,191,36,.12)"):"transparent",color:state.txForm.status===k?(k==="paid"?"#4ade80":"#fbbf24"):"#555"},l,()=>{state.txForm.status=k;render()});sr.appendChild(b)});sec.appendChild(sr);
+  sec.appendChild(el("label",{className:"lbl"},["تفاصيل / ملاحظات"]));
+  const ta=el("textarea",{className:"inp",placeholder:"مثال: دفعة إيجار، قرض...",rows:"4",style:"resize:none"});ta.value=state.txForm.note;ta.addEventListener("input",e=>state.txForm.note=e.target.value);sec.appendChild(ta);
+  wrap.appendChild(sec);
+  wrap.appendChild(btn({background:"linear-gradient(135deg,#6366f1,#8b5cf6)",color:"#fff",borderRadius:"14px",padding:"14px",fontSize:"15px",fontWeight:"800",width:"100%",marginTop:"8px"},
+    editingTx?"حفظ التعديلات":"إضافة المبلغ",()=>{
+      if(!state.txForm.amount)return;
+      const tx={id:editingTx?editingTx.id:genId(),amount:parseFloat(state.txForm.amount),dueDate:state.txForm.dueDate,note:state.txForm.note,status:state.txForm.status,createdAt:editingTx?editingTx.createdAt:new Date().toISOString()};
+      state.persons=state.persons.map(x=>{if(x.id!==p_.id)return x;const txs=editingTx?x.transactions.map(t=>t.id===editingTx.id?tx:t):[tx,...x.transactions];return{...x,transactions:txs}});
+      save();state.editingTxId=null;state.view="detail";render();
+    },"bs"));
   return wrap;
 }
 
